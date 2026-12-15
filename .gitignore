@@ -1,0 +1,10 @@
+node_modules
+out
+dist
+.env
+
+# Local Supabase CLI state (includes the database pooler URL)
+supabase/.temp
+
+# Local AI tooling cache
+.atl
