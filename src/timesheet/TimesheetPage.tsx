@@ -7,6 +7,8 @@ import { useToast } from '../ui/Toast'
 import { useConfirm } from '../ui/ConfirmDialog'
 import { Loading, Spinner } from '../ui/Loading'
 import { addDays, formatDay, formatRange, startOfWeek, toISODate, weekDays } from '../lib/week'
+import { toCsv } from '../lib/csv'
+import { desktop, type MenuCommand } from '../desktop'
 
 const MAX_HOURS_PER_DAY = 24
 const MAX_DESCRIPTION_LENGTH = 500
@@ -151,6 +153,7 @@ export function TimesheetPage({ profile }: { profile: Profile }) {
   }, [isDirty])
 
   async function goToWeek(start: Date) {
+    if (saving) return
     if (isDirty) {
       const leave = await confirm({
         message: t('timesheet.confirmLeave'),
@@ -196,6 +199,8 @@ export function TimesheetPage({ profile }: { profile: Profile }) {
   }
 
   function handleShortcut(event: KeyboardEvent) {
+    // On the desktop, the native menu owns Ctrl+S.
+    if (desktop) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
       handleSave()
@@ -203,7 +208,7 @@ export function TimesheetPage({ profile }: { profile: Profile }) {
   }
 
   async function handleSave() {
-    if (!isDirty || saving || !canSave) return
+    if (loading || loadError || !isDirty || saving || !canSave) return
     const updated: TimeLine[] = drafts.map((draft, i) => ({
       taskId: draft.taskId,
       description: draft.description.trim(),
@@ -221,12 +226,83 @@ export function TimesheetPage({ profile }: { profile: Profile }) {
       setLines(saved)
       setDrafts(saved.map(toDraft))
       toast.success(t('timesheet.saved'))
+      const savedTotal = saved.reduce((sum, line) => sum + line.hours.reduce((a, h) => a + h, 0), 0)
+      desktop?.notify(
+        t('app.title'),
+        t('timesheet.savedNotification', { hours: formatTotal(savedTotal) })
+      )
     } catch (e) {
       toast.error(errorMessage(e, t))
     } finally {
       setSaving(false)
     }
   }
+
+  // --------------------------------------------------------- Desktop only
+
+  /** The saved week as CSV: one row per line, one column per day. */
+  function weekCsv(): string {
+    const header = [
+      t('timesheet.company'),
+      t('timesheet.project'),
+      t('timesheet.task'),
+      t('timesheet.description'),
+      ...days.map(toISODate),
+      t('timesheet.total')
+    ]
+    const rows = lines.map((line) => {
+      const task = myTasks.find((item) => item.id === line.taskId)
+      return [
+        task?.companyName ?? '',
+        task?.projectName ?? '',
+        task?.name ?? t('timesheet.unknownTask'),
+        line.description,
+        ...line.hours,
+        // Rounded so float sums never print as 0.30000000000000004.
+        Math.round(line.hours.reduce((sum, h) => sum + h, 0) * 100) / 100
+      ]
+    })
+    return toCsv([header, ...rows])
+  }
+
+  async function exportWeek() {
+    if (!desktop || loading || loadError) return
+    try {
+      const exported = await desktop.exportCsv(`chronos-${toISODate(weekStart)}`, weekCsv())
+      if (exported) toast.success(t('timesheet.exported'))
+    } catch (e) {
+      toast.error(errorMessage(e, t))
+    }
+  }
+
+  // Native menu commands. The ref lets the listener, set up once, use the latest state.
+  const runCommand = useRef<(command: MenuCommand) => void>(() => {})
+  runCommand.current = (command) => {
+    if (command === 'save') handleSave()
+    if (command === 'export') exportWeek()
+    if (command === 'previous-week') goToWeek(addDays(weekStart, -7))
+    if (command === 'this-week') goToWeek(startOfWeek(new Date()))
+    if (command === 'next-week') goToWeek(addDays(weekStart, 7))
+  }
+  useEffect(() => desktop?.onMenuCommand((command) => runCommand.current(command)), [])
+
+  // Tray: today's saved hours, whenever the week on screen includes today.
+  useEffect(() => {
+    const todayIndex = days.findIndex((day) => toISODate(day) === today)
+    if (todayIndex === -1) return
+    desktop?.setTodayHours(lines.reduce((sum, line) => sum + line.hours[todayIndex], 0))
+  }, [lines])
+
+  // Friday reminder, once a day, if this week still has no hours.
+  useEffect(() => {
+    if (!desktop || loading || loadError) return
+    const isThisWeek = toISODate(weekStart) === toISODate(startOfWeek(new Date()))
+    const reminderKey = `reminded:${today}`
+    if (!isThisWeek || new Date().getDay() !== 5 || lines.length > 0) return
+    if (localStorage.getItem(reminderKey)) return
+    localStorage.setItem(reminderKey, '1')
+    desktop.notify(t('timesheet.reminderTitle'), t('timesheet.reminderBody'))
+  }, [loading])
 
   return (
     <section className="card" onKeyDown={handleShortcut}>
@@ -390,6 +466,11 @@ export function TimesheetPage({ profile }: { profile: Profile }) {
               {saving && <Spinner />}
               {saving ? t('common.saving') : t('common.save')}
             </button>
+            {desktop && (
+              <button className="secondary" onClick={exportWeek} disabled={lines.length === 0}>
+                {t('timesheet.export')}
+              </button>
+            )}
             {isDirty && <span className="unsaved">{t('timesheet.unsaved')}</span>}
           </div>
           <p className="hint">{t('timesheet.shortcuts')}</p>

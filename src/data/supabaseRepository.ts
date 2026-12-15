@@ -3,11 +3,13 @@ import { supabase } from '../lib/supabase'
 import { toISODate, weekDays } from '../lib/week'
 import { AppError } from '../lib/errors'
 import { isTranslationKey } from '../i18n/translations'
-import type { MyTask, Profile, Role, TimeLine } from '../domain/types'
+import type { MyTask, Profile, ReportEntry, Role, TimeLine } from '../domain/types'
 import type { Repository } from './repository'
 
 const UNIQUE_VIOLATION = '23505'
 const CHECK_VIOLATION = '23514'
+/** The API returns at most this many rows per request. */
+const PAGE_SIZE = 1000
 
 /** Throws a readable Error when a Supabase call failed. */
 function check(error: PostgrestError | Error | null): void {
@@ -244,6 +246,38 @@ export const supabaseRepository: Repository = {
       const key = `createUser.${body?.code}`
       if (isTranslationKey(key)) throw new AppError(key)
       throw new Error(body?.error ?? error.message)
+    }
+  },
+
+  // ----------------------------------------------------------- Dashboard
+
+  async listReportEntries(from, to) {
+    const entries: ReportEntry[] = []
+    // Page through the results: a year of hours can be more than one page.
+    for (let start = 0; ;) {
+      const { data, error } = await supabase
+        .from('time_entries')
+        .select(
+          'id, entry_date, hours, user_id, task:tasks(project:projects(id, name, company:companies(name)))'
+        )
+        .gte('entry_date', from)
+        .lte('entry_date', to)
+        .order('id')
+        .range(start, start + PAGE_SIZE - 1)
+      check(error)
+      for (const row of data ?? []) {
+        const project = row.task?.project
+        entries.push({
+          date: row.entry_date,
+          hours: Number(row.hours),
+          userId: row.user_id,
+          projectId: project?.id ?? '',
+          projectName: project?.name ?? '',
+          companyName: project?.company?.name ?? ''
+        })
+      }
+      if (!data?.length) return entries
+      start += data.length
     }
   },
 

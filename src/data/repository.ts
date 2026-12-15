@@ -4,6 +4,7 @@ import type {
   NewUser,
   Profile,
   Project,
+  ReportEntry,
   ProjectMember,
   Task,
   TaskAssignee,
@@ -52,6 +53,9 @@ export interface Repository {
   // Users (admin)
   listUsers(): Promise<Profile[]>
   createUser(user: NewUser): Promise<void>
+
+  // Dashboard (admin). Dates are YYYY-MM-DD, both included.
+  listReportEntries(from: string, to: string): Promise<ReportEntry[]>
 
   // Timesheet (user). weekStart is a Monday as YYYY-MM-DD.
   listMyTasks(userId: string): Promise<MyTask[]>

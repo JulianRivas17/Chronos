@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { translations, type Language, type TranslationKey } from './translations'
+import { desktop } from '../desktop'
 
 const STORAGE_KEY = 'language'
 
@@ -26,6 +27,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = language
+    // On the desktop, the native menu and tray follow the same language.
+    desktop?.setLanguage(language)
   }, [language])
 
   function setLanguage(next: Language) {

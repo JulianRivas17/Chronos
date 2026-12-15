@@ -59,3 +59,13 @@ export interface TimeLine {
   description: string
   hours: number[]
 }
+
+/** One logged entry, with what the dashboard groups it by. */
+export interface ReportEntry {
+  date: string
+  hours: number
+  userId: string
+  projectId: string
+  projectName: string
+  companyName: string
+}
